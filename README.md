@@ -65,6 +65,8 @@ Since v0.3.0 the primary nav only links real pages (Home, Features, Agent Module
 
 The `/modules` tab reads installed/latest versions from a localhost-only helper daemon (`tools/agent-modules-helper.py`, launched via `tools/agent-modules-helper.ps1`, binds `127.0.0.1:8791`). The helper executes only the allowlisted `updateCmd` strings from `src/data/agent-modules.json`. When the helper is offline, the tab falls back to latest-version lookups from the public npm registry.
 
+CORS allows `http://localhost` / `http://127.0.0.1` plus exact origins from `GAW_DASHBOARD_ORIGINS` (comma-separated) or `tools/allowed-origins.txt`. Add the deployed dashboard origin there; arbitrary `*.pages.dev` hosts are denied.
+
 ## Docs
 
 - [docs/PROJECT_SUMMARY.md](docs/PROJECT_SUMMARY.md) — purpose, modules, data flow, key files, recent work

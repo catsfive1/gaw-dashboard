@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { saveTokens } from '../lib/auth';
+import { isStorageAvailable, saveTokens, STORAGE_BLOCKED_MESSAGE } from '../lib/auth';
 
 export function Login() {
   const navigate = useNavigate();
@@ -16,7 +16,10 @@ export function Login() {
       setError('Mod token is required.');
       return;
     }
-    saveTokens({ mod: modToken, lead: lead.trim() || undefined });
+    if (!isStorageAvailable() || !saveTokens({ mod: modToken, lead: lead.trim() || undefined })) {
+      setError(STORAGE_BLOCKED_MESSAGE);
+      return;
+    }
     navigate('/', { replace: true });
   }
 

@@ -29,7 +29,7 @@ Context facts (from this repo):
 
 - The SPA is deployed to Cloudflare Pages (`public/_redirects` for SPA routing). Deployed URL/project name: **TODO: unknown**.
 - Worker base URL comes from `VITE_WORKER_URL` (`.env.example` points at `https://gaw-mod-proxy.gaw-mods-a2f2d0e4.workers.dev`).
-- The helper binds 127.0.0.1 only; CORS allows localhost dev origins and `*.pages.dev`; writes are gated by a per-run token echoed via `/health`.
+- The helper binds 127.0.0.1 only; CORS allows localhost dev origins and exact configured dashboard origins (`GAW_DASHBOARD_ORIGINS` / `tools/allowed-origins.txt`); writes are gated by a per-run token echoed via `/health`.
 
 ## Level 2 — Containers (runtime pieces of this repo)
 

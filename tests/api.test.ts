@@ -103,6 +103,18 @@ describe('apiFetch', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true })));
     await expect(apiFetch('/dashboard/summary')).rejects.toMatchObject({ message: 'missing_data' });
 
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true, data: null })));
+    await expect(apiFetch('/dashboard/summary')).rejects.toMatchObject({ message: 'missing_data' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true, data: [] })));
+    await expect(apiFetch('/dashboard/summary')).rejects.toMatchObject({ message: 'invalid_payload' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true, data: 'nope' })));
+    await expect(apiFetch('/dashboard/summary')).rejects.toMatchObject({ message: 'invalid_payload' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: true, data: 12 })));
+    await expect(apiFetch('/dashboard/summary')).rejects.toMatchObject({ message: 'invalid_payload' });
+
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: false, error: 'nope' }, 500)));
     await expect(apiFetch('/dashboard/summary')).rejects.toMatchObject({ message: 'nope', status: 500 });
 

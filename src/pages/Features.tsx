@@ -66,10 +66,9 @@ export function Features() {
     const term = search.trim().toLowerCase();
     if (!term) return rows;
     return rows.filter((r) => {
-      const refined = (r.summary_refined ?? '').toLowerCase();
-      const raw = (r.summary_raw ?? '').toLowerCase();
-      // Match the same text the table actually displays (refined, else raw).
-      return refined.includes(term) || raw.includes(term);
+      // Search only the summary text the table actually displays.
+      const displayed = (r.summary_refined ?? r.summary_raw ?? '').toLowerCase();
+      return displayed.includes(term);
     });
   }, [listQuery.data, search]);
 

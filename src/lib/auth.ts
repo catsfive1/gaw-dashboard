@@ -1,6 +1,20 @@
 const MOD_KEY = 'gaw_dash_mod_token';
 const LEAD_KEY = 'gaw_dash_lead_token';
 
+export const STORAGE_BLOCKED_MESSAGE =
+  'Browser storage is blocked or unavailable. Allow localStorage for this site, then try again.';
+
+export function isStorageAvailable(): boolean {
+  try {
+    const probe = '__gaw_dash_storage_probe__';
+    localStorage.setItem(probe, '1');
+    localStorage.removeItem(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // localStorage throws in private mode / blocked storage; treat that as logged-out.
 function readStorage(key: string): string | null {
   try {
@@ -13,11 +27,12 @@ function readStorage(key: string): string | null {
   }
 }
 
-function writeStorage(key: string, value: string): void {
+function writeStorage(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
+    return localStorage.getItem(key) === value;
   } catch {
-    // Ignore quota / security errors; the next read will look logged-out.
+    return false;
   }
 }
 
@@ -29,21 +44,23 @@ function removeStorage(key: string): void {
   }
 }
 
-export function saveTokens(tokens: { mod: string; lead?: string }): void {
+export function saveTokens(tokens: { mod: string; lead?: string }): boolean {
   const mod = tokens.mod.trim();
   if (!mod) {
     // Never persist a blank mod token; a previous session must not linger.
     clearTokens();
-    return;
+    return false;
   }
-  writeStorage(MOD_KEY, mod);
+  if (!isStorageAvailable()) return false;
+  if (!writeStorage(MOD_KEY, mod)) return false;
   const lead = tokens.lead?.trim() ?? '';
   if (lead.length > 0) {
-    writeStorage(LEAD_KEY, lead);
+    if (!writeStorage(LEAD_KEY, lead)) return false;
   } else {
     // Re-login without a lead token must drop any leftover lead credential.
     removeStorage(LEAD_KEY);
   }
+  return getModToken() === mod;
 }
 
 export function clearTokens(): void {

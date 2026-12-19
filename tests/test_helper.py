@@ -38,10 +38,20 @@ class HelperUnitTests(unittest.TestCase):
         h = self.helper
         self.assertEqual(h.origin_allowed("http://localhost:5173"), "http://localhost:5173")
         self.assertEqual(h.origin_allowed("http://127.0.0.1:4173"), "http://127.0.0.1:4173")
-        self.assertEqual(h.origin_allowed("https://dash.pages.dev"), "https://dash.pages.dev")
+        self.assertIsNone(h.origin_allowed("https://dash.pages.dev"))
+        self.assertIsNone(h.origin_allowed("https://evil.pages.dev"))
         self.assertIsNone(h.origin_allowed("https://evil.example"))
         self.assertIsNone(h.origin_allowed("http://localhost.evil.com"))
         self.assertIsNone(h.origin_allowed(None))
+        os.environ["GAW_DASHBOARD_ORIGINS"] = "https://gaw-dashboard.pages.dev"
+        try:
+            self.assertEqual(
+                h.origin_allowed("https://gaw-dashboard.pages.dev"),
+                "https://gaw-dashboard.pages.dev",
+            )
+            self.assertIsNone(h.origin_allowed("https://other.pages.dev"))
+        finally:
+            os.environ.pop("GAW_DASHBOARD_ORIGINS", None)
 
     def test_is_newer(self) -> None:
         h = self.helper

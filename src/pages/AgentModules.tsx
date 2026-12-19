@@ -15,7 +15,7 @@ interface UpdatingState {
 
 export function AgentModules() {
   const [states, setStates] = useState<ModuleState[]>([]);
-  const [helperOnline, setHelperOnline] = useState<boolean>(false);
+  const [helperOnline, setHelperOnline] = useState<boolean | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState<UpdatingState>({});
@@ -93,12 +93,19 @@ export function AgentModules() {
       <div
         className={clsx(
           'mt-4 rounded border px-3 py-2 text-sm',
-          helperOnline
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            : 'border-amber-200 bg-amber-50 text-amber-800',
+          helperOnline == null
+            ? 'border-slate-200 bg-slate-50 text-slate-700'
+            : helperOnline
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800',
         )}
       >
-        {helperOnline ? (
+        {helperOnline == null ? (
+          <span>
+            <span className="font-medium">Checking local helper…</span> Waiting for the
+            first health check before reporting online or offline.
+          </span>
+        ) : helperOnline ? (
           <span>
             <span className="font-medium">Local helper connected.</span> Installed
             versions are live and updates run on this machine.
@@ -183,10 +190,10 @@ export function AgentModules() {
                       )}
                       <button
                         type="button"
-                        disabled={!helperOnline || u === 'running' || !m.outdated}
+                        disabled={helperOnline !== true || u === 'running' || !m.outdated}
                         onClick={() => onUpdate(m.id)}
                         title={
-                          !helperOnline
+                          helperOnline !== true
                             ? 'Start the local helper to update'
                             : !m.outdated
                               ? 'Up to date'
@@ -194,7 +201,7 @@ export function AgentModules() {
                         }
                         className={clsx(
                           'rounded px-2 py-0.5 text-xs',
-                          m.outdated && helperOnline
+                          m.outdated && helperOnline === true
                             ? 'border border-sky-500 bg-sky-500 text-white hover:bg-sky-600'
                             : 'border border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed',
                         )}

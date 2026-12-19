@@ -3,8 +3,8 @@
 
 import {
   asArray,
-  asBoolean,
   asFiniteNumber,
+  asNullableBoolean,
   asNullableFiniteNumber,
   asNullableString,
   asString,
@@ -19,23 +19,27 @@ export interface CrawlStateRow {
 }
 
 export interface SummaryResponse {
-  health: { bindings: { D1: boolean; KV: boolean; R2: boolean; AI: boolean } };
-  actions_24h: number;
+  health: { bindings: { D1: boolean | null; KV: boolean | null; R2: boolean | null; AI: boolean | null } };
+  actions_24h: number | null;
   actions_sparkline: Array<{ d: string; n: number }>;
   firehose: {
-    posts_24h: number;
-    comments_24h: number;
+    posts_24h: number | null;
+    comments_24h: number | null;
     crawl_state: CrawlStateRow[];
+    crawl_state_known: boolean;
   };
   modmail: {
-    open_threads: number;
-    pending_enrichment: number;
+    open_threads: number | null;
+    pending_enrichment: number | null;
   };
   bot: {
     by_status: Record<string, number>;
-    open_polls: number;
+    by_status_known: boolean;
+    open_polls: number | null;
   };
-  deathrow_armed: number;
+  deathrow_armed: number | null;
+  partial: boolean;
+  missing: string[];
 }
 
 export interface FeatureRow {
@@ -92,14 +96,31 @@ export interface FeatureDetail {
   ai_audit: { total_cost_cents: number; call_count: number };
 }
 
-function normalizeBindings(value: unknown): SummaryResponse['health']['bindings'] {
-  const b = asStringRecord(value);
-  return {
-    D1: asBoolean(b.D1),
-    KV: asBoolean(b.KV),
-    R2: asBoolean(b.R2),
-    AI: asBoolean(b.AI),
+function requirePlainObject(value: unknown, label: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error(label);
+  }
+  return value;
+}
+
+function normalizeBindings(value: unknown): {
+  bindings: SummaryResponse['health']['bindings'];
+  missing: boolean;
+} {
+  if (!isRecord(value)) {
+    return {
+      bindings: { D1: null, KV: null, R2: null, AI: null },
+      missing: true,
+    };
+  }
+  const bindings = {
+    D1: asNullableBoolean(value.D1),
+    KV: asNullableBoolean(value.KV),
+    R2: asNullableBoolean(value.R2),
+    AI: asNullableBoolean(value.AI),
   };
+  const missing = Object.values(bindings).some((v) => v == null);
+  return { bindings, missing };
 }
 
 function normalizeByStatus(value: unknown): Record<string, number> {
@@ -113,22 +134,57 @@ function normalizeByStatus(value: unknown): Record<string, number> {
 }
 
 export function normalizeSummary(value: unknown): SummaryResponse {
-  const root = asStringRecord(value);
-  const health = asStringRecord(root.health);
-  const firehose = asStringRecord(root.firehose);
-  const modmail = asStringRecord(root.modmail);
-  const bot = asStringRecord(root.bot);
+  const root = requirePlainObject(value, 'invalid_payload');
+  const missing: string[] = [];
 
-  const crawl_state: CrawlStateRow[] = asArray(firehose.crawl_state).flatMap((row) => {
-    if (!isRecord(row)) return [];
-    return [
-      {
-        community: asString(row.community, ''),
-        last_cursor_ts: asNullableFiniteNumber(row.last_cursor_ts),
-        last_run_at: asNullableFiniteNumber(row.last_run_at),
-      },
-    ];
-  });
+  const health = isRecord(root.health) ? root.health : null;
+  if (!health) missing.push('health');
+  const bindingState = normalizeBindings(health?.bindings);
+  if (bindingState.missing) missing.push('health.bindings');
+
+  const firehose = isRecord(root.firehose) ? root.firehose : null;
+  if (!firehose) missing.push('firehose');
+  const crawlKnown = !!firehose && Array.isArray(firehose.crawl_state);
+  if (firehose && !crawlKnown) missing.push('firehose.crawl_state');
+
+  const crawl_state: CrawlStateRow[] = crawlKnown
+    ? asArray(firehose?.crawl_state).flatMap((row) => {
+        if (!isRecord(row)) return [];
+        return [
+          {
+            community: asString(row.community, ''),
+            last_cursor_ts: asNullableFiniteNumber(row.last_cursor_ts),
+            last_run_at: asNullableFiniteNumber(row.last_run_at),
+          },
+        ];
+      })
+    : [];
+
+  const modmail = isRecord(root.modmail) ? root.modmail : null;
+  if (!modmail) missing.push('modmail');
+
+  const bot = isRecord(root.bot) ? root.bot : null;
+  if (!bot) missing.push('bot');
+  const byStatusKnown = !!bot && isRecord(bot.by_status);
+  if (bot && !byStatusKnown) missing.push('bot.by_status');
+
+  const actions_24h = asNullableFiniteNumber(root.actions_24h);
+  if (actions_24h == null) missing.push('actions_24h');
+  const deathrow_armed = asNullableFiniteNumber(root.deathrow_armed);
+  if (deathrow_armed == null) missing.push('deathrow_armed');
+
+  const posts_24h = firehose ? asNullableFiniteNumber(firehose.posts_24h) : null;
+  const comments_24h = firehose ? asNullableFiniteNumber(firehose.comments_24h) : null;
+  if (firehose && posts_24h == null) missing.push('firehose.posts_24h');
+  if (firehose && comments_24h == null) missing.push('firehose.comments_24h');
+
+  const open_threads = modmail ? asNullableFiniteNumber(modmail.open_threads) : null;
+  const pending_enrichment = modmail ? asNullableFiniteNumber(modmail.pending_enrichment) : null;
+  if (modmail && open_threads == null) missing.push('modmail.open_threads');
+  if (modmail && pending_enrichment == null) missing.push('modmail.pending_enrichment');
+
+  const open_polls = bot ? asNullableFiniteNumber(bot.open_polls) : null;
+  if (bot && open_polls == null) missing.push('bot.open_polls');
 
   const actions_sparkline = asArray(root.actions_sparkline).flatMap((row) => {
     if (!isRecord(row)) return [];
@@ -136,23 +192,27 @@ export function normalizeSummary(value: unknown): SummaryResponse {
   });
 
   return {
-    health: { bindings: normalizeBindings(health.bindings) },
-    actions_24h: asFiniteNumber(root.actions_24h, 0),
+    health: { bindings: bindingState.bindings },
+    actions_24h,
     actions_sparkline,
     firehose: {
-      posts_24h: asFiniteNumber(firehose.posts_24h, 0),
-      comments_24h: asFiniteNumber(firehose.comments_24h, 0),
+      posts_24h,
+      comments_24h,
       crawl_state,
+      crawl_state_known: crawlKnown,
     },
     modmail: {
-      open_threads: asFiniteNumber(modmail.open_threads, 0),
-      pending_enrichment: asFiniteNumber(modmail.pending_enrichment, 0),
+      open_threads,
+      pending_enrichment,
     },
     bot: {
-      by_status: normalizeByStatus(bot.by_status),
-      open_polls: asFiniteNumber(bot.open_polls, 0),
+      by_status: byStatusKnown ? normalizeByStatus(bot?.by_status) : {},
+      by_status_known: byStatusKnown,
+      open_polls,
     },
-    deathrow_armed: asFiniteNumber(root.deathrow_armed, 0),
+    deathrow_armed,
+    partial: missing.length > 0,
+    missing,
   };
 }
 
@@ -172,7 +232,7 @@ export function normalizeFeatureRow(value: unknown): FeatureRow | null {
 }
 
 export function normalizeFeaturesResponse(value: unknown): FeaturesResponse {
-  const root = asStringRecord(value);
+  const root = requirePlainObject(value, 'invalid_payload');
   const rows = asArray(root.rows).flatMap((row) => {
     const normalized = normalizeFeatureRow(row);
     return normalized ? [normalized] : [];
@@ -226,7 +286,7 @@ function normalizeDecision(value: unknown): DecisionRow | null {
 }
 
 export function normalizeFeatureDetail(value: unknown): FeatureDetail {
-  const root = asStringRecord(value);
+  const root = requirePlainObject(value, 'malformed_detail');
   const featureRow = normalizeFeatureRow(root.feature);
   if (!featureRow || !isRecord(root.feature)) {
     throw new Error('malformed_detail');

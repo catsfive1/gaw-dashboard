@@ -98,9 +98,13 @@ export async function apiFetch<T>(path: string, opts: ApiFetchOpts = {}): Promis
     throw new ApiError(message, res.status);
   }
 
-  // ok:true with a missing payload used to return undefined and crash callers.
-  if (!('data' in parsed) || parsed.data === undefined) {
+  // Success payloads must be a non-null plain object. null / [] / primitives
+  // used to flow through as "empty" dashboard data with no error or Retry.
+  if (!('data' in parsed) || parsed.data === undefined || parsed.data === null) {
     throw new ApiError('missing_data', res.status);
+  }
+  if (!isRecord(parsed.data)) {
+    throw new ApiError('invalid_payload', res.status);
   }
 
   return parsed.data as T;

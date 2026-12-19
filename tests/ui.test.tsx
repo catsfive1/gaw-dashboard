@@ -52,6 +52,26 @@ describe('Login', () => {
     expect(await screen.findByText('home-ok')).toBeInTheDocument();
     expect(localStorage.getItem('gaw_dash_mod_token')).toBe('secret');
   });
+
+  it('shows a storage error when localStorage throws', async () => {
+    const user = userEvent.setup();
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new Error('blocked');
+    };
+    try {
+      render(
+        <MemoryRouter>
+          <Login />
+        </MemoryRouter>,
+      );
+      await user.type(screen.getByLabelText(/mod token/i), 'secret');
+      await user.click(screen.getByRole('button', { name: /sign in/i }));
+      expect(screen.getByRole('alert')).toHaveTextContent(/storage is blocked/i);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+  });
 });
 
 describe('guards', () => {
@@ -145,6 +165,28 @@ describe('Home', () => {
     renderWithProviders(<Home />);
     expect(await screen.findByText('7')).toBeInTheDocument();
     expect(screen.getByText('Overview')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/missing or invalid/i);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.getAllByLabelText('unknown').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Last crawl tick:\s*unknown/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('down')).not.toBeInTheDocument();
+  });
+
+  it('shows an error and Retry when summary data is null', async () => {
+    saveTokens({ mod: 'tok' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ ok: true, data: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    renderWithProviders(<Home />);
+    expect(await screen.findByText(/Failed to load dashboard summary/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
   });
 });
 
@@ -215,5 +257,22 @@ describe('Features', () => {
     );
     renderWithProviders(<Features />, '/features');
     expect(await screen.findByText('No features match your filter.')).toBeInTheDocument();
+  });
+
+  it('shows an error and Retry when features data is an array', async () => {
+    saveTokens({ mod: 'tok' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ ok: true, data: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    renderWithProviders(<Features />, '/features');
+    expect(await screen.findByText(/Failed to load features/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText('No features match your filter.')).not.toBeInTheDocument();
   });
 });

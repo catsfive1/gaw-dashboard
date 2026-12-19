@@ -69,7 +69,7 @@ Tests: Vitest (jsdom) plus Python unittest for the helper. No ESLint or CI is co
 
 | Path | Role |
 |---|---|
-| `tools/agent-modules-helper.py` | Localhost-only daemon (binds 127.0.0.1:8791; CORS limited to localhost dev + `*.pages.dev`; per-run token gates writes; executes only allowlisted `updateCmd`s) |
+| `tools/agent-modules-helper.py` | Localhost-only daemon (binds 127.0.0.1:8791; CORS limited to localhost + exact configured dashboard origins; per-run token gates writes; executes only allowlisted `updateCmd`s) |
 | `tools/agent-modules-helper.ps1` | Launcher for the above |
 | `public/_redirects` | Cloudflare Pages SPA routing |
 | `public/PRIVACY.md` | Privacy policy, copied into `dist/` |

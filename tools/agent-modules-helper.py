@@ -8,8 +8,9 @@ HTTPS page to call http://127.0.0.1 (localhost is exempt from mixed-content bloc
 
 Security posture (single-user workstation):
   - Binds 127.0.0.1 ONLY (never 0.0.0.0).
-  - CORS reflects ONLY localhost dev origins + *.pages.dev (the dashboard's home).
-    A drive-by web page on any other origin fails the preflight and is blocked.
+  - CORS reflects ONLY localhost dev origins plus exact dashboard origins listed in
+    GAW_DASHBOARD_ORIGINS or tools/allowed-origins.txt. Arbitrary *.pages.dev
+    origins are denied so a random Pages site cannot read the helper token.
   - A per-run token (saved to ~/.agent-modules-helper/token) gates /modules and
     /update. /health echoes it so the dashboard auto-adopts it — zero copy-paste.
   - /update runs ONLY the exact `updateCmd` string from the manifest for a known
@@ -87,13 +88,32 @@ def get_token() -> str:
 TOKEN = get_token()
 
 
+ALLOWED_ORIGINS_FILE = Path(__file__).resolve().parent / "allowed-origins.txt"
+
+
+def configured_dashboard_origins() -> set[str]:
+    """Exact dashboard origins from env and the optional allowlist file."""
+    origins: set[str] = set()
+    raw = os.environ.get("GAW_DASHBOARD_ORIGINS", "")
+    for part in raw.split(","):
+        origin = part.strip().rstrip("/")
+        if origin:
+            origins.add(origin)
+    if ALLOWED_ORIGINS_FILE.exists():
+        for line in ALLOWED_ORIGINS_FILE.read_text(encoding="utf-8").splitlines():
+            origin = line.strip()
+            if origin and not origin.startswith("#"):
+                origins.add(origin.rstrip("/"))
+    return origins
+
+
 def origin_allowed(origin: str | None) -> str | None:
     """Return the origin to echo in Access-Control-Allow-Origin, or None to deny."""
     if not origin:
         return None
     if re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?$", origin):
         return origin
-    if re.match(r"^https://([a-z0-9-]+\.)*pages\.dev$", origin):
+    if origin.rstrip("/") in configured_dashboard_origins():
         return origin
     return None
 
@@ -319,7 +339,7 @@ def main() -> int:
     print(f"{NAME} v{VERSION}  ->  http://{HOST}:{PORT}")
     print(f"  manifest: {MANIFEST_PATH}  ({n} modules)")
     print(f"  token:    {TOKEN_FILE}")
-    print("  CORS:     localhost + *.pages.dev only")
+    print("  CORS:     localhost + exact GAW_DASHBOARD_ORIGINS / tools/allowed-origins.txt")
     print("  Ctrl+C to stop.")
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     try:

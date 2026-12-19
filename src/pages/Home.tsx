@@ -22,16 +22,20 @@ function StatCard({
   );
 }
 
-function HealthDot({ ok }: { ok: boolean }) {
+function HealthDot({ ok }: { ok: boolean | null }) {
+  const color = ok == null ? 'bg-slate-300' : ok ? 'bg-emerald-500' : 'bg-red-500';
+  const label = ok == null ? 'unknown' : ok ? 'ok' : 'down';
   return (
     <span
-      className={
-        'inline-block h-2 w-2 rounded-full ' + (ok ? 'bg-emerald-500' : 'bg-red-500')
-      }
+      className={'inline-block h-2 w-2 rounded-full ' + color}
       role="img"
-      aria-label={ok ? 'ok' : 'down'}
+      aria-label={label}
     />
   );
+}
+
+function formatCount(n: number | null): string {
+  return n == null ? '—' : n.toLocaleString();
 }
 
 function latestCrawlTs(rows: CrawlStateRow[]): number | null {
@@ -84,11 +88,13 @@ export function Home() {
   if (!data) return null;
 
   const byStatus = data.bot.by_status;
-  const features_total = Object.values(byStatus).reduce((a, b) => a + b, 0);
-  const commander_review = byStatus['commander_review'] ?? 0;
-  const polling = byStatus['polling'] ?? 0;
+  const features_total = data.bot.by_status_known
+    ? Object.values(byStatus).reduce((a, b) => a + b, 0)
+    : null;
+  const commander_review = data.bot.by_status_known ? (byStatus['commander_review'] ?? 0) : null;
+  const polling = data.bot.by_status_known ? (byStatus['polling'] ?? 0) : null;
 
-  const lastCrawl = latestCrawlTs(data.firehose.crawl_state);
+  const lastCrawl = data.firehose.crawl_state_known ? latestCrawlTs(data.firehose.crawl_state) : null;
 
   const bindings = data.health.bindings;
 
@@ -118,30 +124,54 @@ export function Home() {
         </div>
       </header>
 
+      {data.partial && (
+        <div
+          role="status"
+          className="mt-4 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+        >
+          Some dashboard summary fields were missing or invalid. Unknown values are shown as —.
+          <button
+            type="button"
+            onClick={() => q.refetch()}
+            className="ml-3 rounded border border-amber-300 bg-white px-2 py-0.5 text-xs text-amber-800 hover:bg-amber-100"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard
           label="Actions (24h)"
-          value={data.actions_24h.toLocaleString()}
+          value={formatCount(data.actions_24h)}
           sublabel="Moderator audit events in the last day"
         />
         <StatCard
           label="Active polls"
-          value={data.bot.open_polls.toLocaleString()}
-          sublabel={`${commander_review} awaiting commander review`}
+          value={formatCount(data.bot.open_polls)}
+          sublabel={
+            commander_review == null
+              ? '— awaiting commander review'
+              : `${commander_review} awaiting commander review`
+          }
         />
         <StatCard
           label="Features in-flight"
-          value={features_total.toLocaleString()}
-          sublabel={`${polling} polling · ${commander_review} review`}
+          value={formatCount(features_total)}
+          sublabel={
+            polling == null || commander_review == null
+              ? '— polling · — review'
+              : `${polling} polling · ${commander_review} review`
+          }
         />
         <StatCard
           label="Firehose captured (24h)"
           value={
             <span className="tabular-nums">
-              {data.firehose.posts_24h.toLocaleString()}
+              {formatCount(data.firehose.posts_24h)}
               <span className="mx-1 text-sm font-normal text-muted">posts</span>
               <span className="text-slate-300">/</span>
-              <span className="ml-1">{data.firehose.comments_24h.toLocaleString()}</span>
+              <span className="ml-1">{formatCount(data.firehose.comments_24h)}</span>
               <span className="ml-1 text-sm font-normal text-muted">comments</span>
             </span>
           }
@@ -151,23 +181,28 @@ export function Home() {
           value={
             <span className="flex items-baseline gap-2">
               <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-800">
-                {data.modmail.open_threads} open
+                {data.modmail.open_threads == null ? '—' : data.modmail.open_threads} open
               </span>
               <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-sm font-medium text-slate-700">
-                {data.modmail.pending_enrichment} pending enrich
+                {data.modmail.pending_enrichment == null ? '—' : data.modmail.pending_enrichment} pending enrich
               </span>
             </span>
           }
         />
         <StatCard
           label="Death Row armed"
-          value={data.deathrow_armed.toLocaleString()}
+          value={formatCount(data.deathrow_armed)}
           sublabel="Sniper entries currently active"
         />
       </div>
 
       <p className="mt-3 text-xs text-muted">
-        Last crawl tick: {lastCrawl != null ? timeAgoAny(lastCrawl) : 'never'}
+        Last crawl tick:{' '}
+        {!data.firehose.crawl_state_known
+          ? 'unknown'
+          : lastCrawl != null
+            ? timeAgoAny(lastCrawl)
+            : 'never'}
       </p>
 
       <section className="mt-8">
@@ -184,7 +219,13 @@ export function Home() {
               </tr>
             </thead>
             <tbody>
-              {Object.keys(byStatus).length === 0 ? (
+              {!data.bot.by_status_known ? (
+                <tr>
+                  <td colSpan={2} className="px-3 py-6 text-center text-muted">
+                    Feature pipeline counts unknown.
+                  </td>
+                </tr>
+              ) : Object.keys(byStatus).length === 0 ? (
                 <tr>
                   <td colSpan={2} className="px-3 py-6 text-center text-muted">
                     No feature requests yet.

@@ -57,4 +57,16 @@ describe('auth token store', () => {
       Storage.prototype.getItem = original;
     }
   });
+
+  it('returns false when storage writes throw', () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new Error('blocked');
+    };
+    try {
+      expect(saveTokens({ mod: 'tok' })).toBe(false);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+  });
 });
