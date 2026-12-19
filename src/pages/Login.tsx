@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { saveTokens } from '../lib/auth';
+import { isStorageAvailable, saveTokens, STORAGE_BLOCKED_MESSAGE } from '../lib/auth';
 
 export function Login() {
   const navigate = useNavigate();
@@ -11,11 +11,15 @@ export function Login() {
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!mod.trim()) {
+    const modToken = mod.trim();
+    if (!modToken) {
       setError('Mod token is required.');
       return;
     }
-    saveTokens({ mod: mod.trim(), lead: lead.trim() || undefined });
+    if (!isStorageAvailable() || !saveTokens({ mod: modToken, lead: lead.trim() || undefined })) {
+      setError(STORAGE_BLOCKED_MESSAGE);
+      return;
+    }
     navigate('/', { replace: true });
   }
 
@@ -28,8 +32,11 @@ export function Login() {
         <h1 className="text-lg font-semibold text-ink">GAW Dashboard</h1>
         <p className="mt-1 text-sm text-muted">Enter your mod token to continue.</p>
 
-        <label className="mt-5 block text-xs font-medium text-ink">Mod token</label>
+        <label htmlFor="mod-token" className="mt-5 block text-xs font-medium text-ink">
+          Mod token
+        </label>
         <input
+          id="mod-token"
           type="password"
           autoComplete="off"
           value={mod}
@@ -37,10 +44,11 @@ export function Login() {
           className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-500"
         />
 
-        <label className="mt-4 block text-xs font-medium text-ink">
+        <label htmlFor="lead-token" className="mt-4 block text-xs font-medium text-ink">
           Lead token <span className="text-muted">(optional)</span>
         </label>
         <input
+          id="lead-token"
           type="password"
           autoComplete="off"
           value={lead}
@@ -49,7 +57,10 @@ export function Login() {
         />
 
         {error && (
-          <div className="mt-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div
+            role="alert"
+            className="mt-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+          >
             {error}
           </div>
         )}

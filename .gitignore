@@ -6,3 +6,6 @@ dist-ssr
 *.log
 .DS_Store
 .vite
+*.tsbuildinfo
+__pycache__/
+*.pyc

@@ -31,7 +31,7 @@ Source of truth for the user/privacy story: `public/PRIVACY.md` (the dashboard i
 | Data fetching | TanStack Query v5 (staleTime 30s, retry 1, no refetch on focus — `src/main.tsx`) |
 | Misc deps | `date-fns` (declared; **not imported anywhere in `src/`** — see Known gaps) |
 
-No test runner, linter, or CI is configured (see Known gaps).
+Tests: Vitest (jsdom) plus Python unittest for the helper. No ESLint or CI is configured (see Known gaps).
 
 ## Modules / components (real paths)
 
@@ -69,7 +69,7 @@ No test runner, linter, or CI is configured (see Known gaps).
 
 | Path | Role |
 |---|---|
-| `tools/agent-modules-helper.py` | Localhost-only daemon (binds 127.0.0.1:8791; CORS limited to localhost dev + `*.pages.dev`; per-run token gates writes; executes only allowlisted `updateCmd`s) |
+| `tools/agent-modules-helper.py` | Localhost-only daemon (binds 127.0.0.1:8791; CORS limited to localhost + exact configured dashboard origins; per-run token gates writes; executes only allowlisted `updateCmd`s) |
 | `tools/agent-modules-helper.ps1` | Launcher for the above |
 | `public/_redirects` | Cloudflare Pages SPA routing |
 | `public/PRIVACY.md` | Privacy policy, copied into `dist/` |
@@ -96,6 +96,8 @@ cp .env.example .env      # set VITE_WORKER_URL
 npm run dev               # http://localhost:5173
 npm run build             # tsc -b && vite build -> dist/
 npm run preview           # serve the production build
+npm test                  # offline Vitest + helper unittest
+npm run typecheck         # tsc --noEmit
 ```
 
 Optional, for the Agent Modules tab's update capability:
@@ -131,7 +133,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File tools\agent-modules-helper.ps1
 ## Known gaps / TODO
 
 - **Placeholder pages:** `/audit`, `/firehose`, `/modmail`, `/mods` render `Placeholder.tsx`; nav hides them (v0.3.0 CRIT-03 fix).
-- **No tests, no lint, no CI:** `package.json` scripts are only `dev` / `build` / `preview`; no `.github/` workflows exist.
+- **No lint, no CI:** `package.json` has `dev` / `build` / `preview` / `test` / `typecheck`; no ESLint config and no `.github/` workflows exist.
 - **Unused dependency:** `date-fns` is declared in `package.json` but never imported in `src/` (time formatting is hand-rolled in `src/lib/format.ts`).
 - **DASHBOARD_BUILD_PLAN.md:** referenced by the old README; not present in the repo (TODO: unknown — deleted or never committed).
 - **D1 table names / worker internals:** not in this repo — TODO: unknown (owned by the ModTools Worker repo, location TODO: unknown).

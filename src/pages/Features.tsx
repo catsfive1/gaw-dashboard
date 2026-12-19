@@ -1,7 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../lib/api';
 import { timeAgoAny, truncate, formatCents } from '../lib/format';
+import {
+  featureDetailPath,
+  normalizeFeatureDetail,
+  normalizeFeaturesResponse,
+  type DecisionRow,
+  type FeatureDetail,
+  type FeaturesResponse,
+  type PollRow,
+  type PollVoteRow,
+} from '../lib/normalize';
+import { errorMessage } from '../lib/safe';
 import { StatusPill } from './Home';
 
 const STATUS_OPTIONS = [
@@ -16,61 +27,11 @@ const STATUS_OPTIONS = [
 ] as const;
 type StatusFilter = (typeof STATUS_OPTIONS)[number];
 
-interface FeatureRow {
-  id: number;
-  proposer_name: string | null;
-  summary_raw?: string | null;
-  summary_refined: string | null;
-  status: string;
-  iteration_count: number | null;
-  created_at: number | null;
-}
-
-interface FeaturesResponse {
-  rows: FeatureRow[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
-interface PollRow {
-  id: number;
-  feature_id: number;
-  options_json: string | null;
-  status: string | null;
-  expires_at: number | null;
-}
-
-interface PollVoteRow {
-  id: number;
-  poll_id: number;
-  voter_id: string;
-  option_index: number;
-}
-
-interface DecisionRow {
-  id: number;
-  feature_id: number;
-  ts: number;
-  decision: string;
-  iteration: number | null;
-  comments: string | null;
-}
-
-interface FeatureDetail {
-  feature: FeatureRow & {
-    tech_spec?: string | null;
-    acceptance?: string | null;
-    commander_comments?: string | null;
-    final_prompt?: string | null;
-  };
-  polls: PollRow[];
-  votes: PollVoteRow[];
-  decisions: DecisionRow[];
-  ai_audit: { total_cost_cents: number; call_count: number };
-}
-
 const PAGE_SIZE = 50;
+
+function isStatusFilter(value: string): value is StatusFilter {
+  return (STATUS_OPTIONS as readonly string[]).includes(value);
+}
 
 export function Features() {
   const [status, setStatus] = useState<StatusFilter>('all');
@@ -80,18 +41,23 @@ export function Features() {
 
   const qs = new URLSearchParams();
   qs.set('limit', String(PAGE_SIZE));
-  qs.set('offset', String(offset));
+  qs.set('offset', String(Math.max(0, offset)));
   if (status !== 'all') qs.set('status', status);
 
   const listQuery = useQuery<FeaturesResponse>({
     queryKey: ['dashboard', 'features', status, offset],
-    queryFn: () => apiFetch<FeaturesResponse>(`/dashboard/features?${qs.toString()}`),
+    queryFn: async ({ signal }) =>
+      normalizeFeaturesResponse(
+        await apiFetch<unknown>(`/dashboard/features?${qs.toString()}`, { signal }),
+      ),
   });
 
   const detailQuery = useQuery<FeatureDetail>({
     queryKey: ['dashboard', 'features', 'detail', selectedId],
-    queryFn: () =>
-      apiFetch<FeatureDetail>(`/dashboard/features/${selectedId ?? 0}`),
+    queryFn: async ({ signal }) =>
+      normalizeFeatureDetail(
+        await apiFetch<unknown>(featureDetailPath(selectedId ?? 0), { signal }),
+      ),
     enabled: selectedId != null,
   });
 
@@ -99,15 +65,33 @@ export function Features() {
     const rows = listQuery.data?.rows ?? [];
     const term = search.trim().toLowerCase();
     if (!term) return rows;
-    return rows.filter((r) => (r.summary_refined ?? '').toLowerCase().includes(term));
+    return rows.filter((r) => {
+      // Search only the summary text the table actually displays.
+      const displayed = (r.summary_refined ?? r.summary_raw ?? '').toLowerCase();
+      return displayed.includes(term);
+    });
   }, [listQuery.data, search]);
 
   const total = listQuery.data?.total ?? 0;
   const hasPrev = offset > 0;
   const hasNext = offset + PAGE_SIZE < total;
 
+  // If the result set shrank under the current page, snap back to a valid offset.
+  useEffect(() => {
+    if (listQuery.isFetching) return;
+    if (total <= 0) {
+      if (offset !== 0) setOffset(0);
+      return;
+    }
+    if (offset >= total) {
+      const lastPage = Math.max(0, Math.floor((total - 1) / PAGE_SIZE) * PAGE_SIZE);
+      setOffset(lastPage);
+    }
+  }, [listQuery.isFetching, offset, total]);
+
   function onStatusChange(v: string) {
-    setStatus(v as StatusFilter);
+    if (!isStatusFilter(v)) return;
+    setStatus(v);
     setOffset(0);
   }
 
@@ -138,6 +122,7 @@ export function Features() {
 
         <input
           type="search"
+          aria-label="Search summary"
           placeholder="Search summary…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -154,7 +139,7 @@ export function Features() {
           <div className="px-3 py-6 text-center text-sm text-muted">Loading…</div>
         ) : listQuery.isError ? (
           <div className="px-3 py-6 text-center text-sm text-red-700">
-            Failed to load features: {(listQuery.error as Error)?.message ?? 'unknown error'}
+            Failed to load features: {errorMessage(listQuery.error)}
             <button
               type="button"
               onClick={() => listQuery.refetch()}
@@ -184,7 +169,14 @@ export function Features() {
               {filteredRows.map((r) => (
                 <tr
                   key={r.id}
+                  tabIndex={0}
                   onClick={() => setSelectedId(r.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedId(r.id);
+                    }
+                  }}
                   className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
                 >
                   <td className="px-3 py-2 tabular-nums text-muted">#{r.id}</td>
@@ -221,7 +213,7 @@ export function Features() {
       {(hasPrev || hasNext) && (
         <div className="mt-3 flex items-center justify-between text-xs text-muted">
           <span>
-            Showing {offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
+            Showing {Math.min(offset + 1, Math.max(total, 1))}–{Math.min(offset + PAGE_SIZE, total)} of {total}
           </span>
           <div className="flex gap-2">
             <button
@@ -249,7 +241,7 @@ export function Features() {
           featureId={selectedId}
           detail={detailQuery.data}
           loading={detailQuery.isLoading}
-          error={detailQuery.isError ? (detailQuery.error as Error)?.message : null}
+          error={detailQuery.isError ? errorMessage(detailQuery.error) : null}
           onClose={() => setSelectedId(null)}
           onRetry={() => detailQuery.refetch()}
         />
@@ -273,6 +265,17 @@ function FeatureDrawer({
   onClose: () => void;
   onRetry: () => void;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className="fixed inset-0 z-40">
       {/* Static backdrop — no transition, per calm-design spec */}
@@ -283,6 +286,7 @@ function FeatureDrawer({
       />
       <aside
         role="dialog"
+        aria-modal="true"
         aria-label={`Feature #${featureId}`}
         className="absolute right-0 top-0 h-full w-full max-w-xl overflow-y-auto border-l border-slate-200 bg-white shadow-lg"
       >
@@ -292,6 +296,7 @@ function FeatureDrawer({
             <div className="text-sm font-semibold text-ink">#{featureId}</div>
           </div>
           <button
+            ref={closeRef}
             type="button"
             onClick={onClose}
             className="rounded border border-slate-300 px-2 py-1 text-xs text-ink hover:bg-slate-100"
@@ -377,7 +382,7 @@ function FeatureDetailBody({ detail }: { detail: FeatureDetail }) {
           <p className="text-xs text-muted">No decisions yet.</p>
         ) : (
           <ul className="space-y-2">
-            {detail.decisions.map((d) => (
+            {detail.decisions.map((d: DecisionRow) => (
               <li
                 key={d.id}
                 className="rounded border border-slate-200 bg-white p-3 text-xs"
@@ -402,8 +407,8 @@ function FeatureDetailBody({ detail }: { detail: FeatureDetail }) {
           <p className="text-xs text-muted">No polls.</p>
         ) : (
           <div className="space-y-3">
-            {detail.polls.map((p) => (
-              <PollBlock key={p.id} poll={p} votes={detail.votes.filter((v) => v.poll_id === p.id)} />
+            {detail.polls.map((p: PollRow) => (
+              <PollBlock key={p.id} poll={p} votes={detail.votes.filter((v: PollVoteRow) => v.poll_id === p.id)} />
             ))}
           </div>
         )}
@@ -439,10 +444,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function parseOptions(optionsJson: string | null): string[] {
+export function parseOptions(optionsJson: string | null): string[] {
   if (!optionsJson) return [];
   try {
-    const v = JSON.parse(optionsJson);
+    const v: unknown = JSON.parse(optionsJson);
     if (Array.isArray(v)) {
       return v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x)));
     }

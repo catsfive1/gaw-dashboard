@@ -26,6 +26,16 @@ npm run build
 
 Output is `dist/`. Deploy target is Cloudflare Pages; `public/_redirects` provides SPA routing. `public/PRIVACY.md` ships with the build.
 
+## Test
+
+The suite is offline and deterministic (Vitest + Python unittest). Fetch is mocked; helper HTTP tests bind loopback only.
+
+```
+npm test
+npm run typecheck
+npm run build
+```
+
 ## Auth
 
 Two tokens, stored in `localStorage`:
@@ -54,6 +64,8 @@ Since v0.3.0 the primary nav only links real pages (Home, Features, Agent Module
 ## Agent Modules helper
 
 The `/modules` tab reads installed/latest versions from a localhost-only helper daemon (`tools/agent-modules-helper.py`, launched via `tools/agent-modules-helper.ps1`, binds `127.0.0.1:8791`). The helper executes only the allowlisted `updateCmd` strings from `src/data/agent-modules.json`. When the helper is offline, the tab falls back to latest-version lookups from the public npm registry.
+
+CORS allows `http://localhost` / `http://127.0.0.1` plus exact origins from `GAW_DASHBOARD_ORIGINS` (comma-separated) or `tools/allowed-origins.txt`. Add the deployed dashboard origin there; arbitrary `*.pages.dev` hosts are denied.
 
 ## Docs
 

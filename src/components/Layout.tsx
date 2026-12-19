@@ -1,4 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { clearTokens, isLead } from '../lib/auth';
 
@@ -15,10 +16,13 @@ const LINKS: { to: string; label: string; leadOnly?: boolean }[] = [
 
 export function Layout() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const lead = isLead();
 
   function onLogout() {
     clearTokens();
+    // Drop cached dashboard payloads so the next login cannot flash the previous session.
+    queryClient.clear();
     navigate('/login', { replace: true });
   }
 

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import {
   HELPER_BASE,
   loadModuleStates,
+  moduleDocsHref,
   updateModule,
   type ModuleState,
 } from '../lib/agentModules';
+import { errorMessage, isAbortError } from '../lib/safe';
 
 interface UpdatingState {
   [id: string]: 'idle' | 'running' | 'done' | 'error';
@@ -13,39 +15,57 @@ interface UpdatingState {
 
 export function AgentModules() {
   const [states, setStates] = useState<ModuleState[]>([]);
-  const [helperOnline, setHelperOnline] = useState<boolean>(false);
+  const [helperOnline, setHelperOnline] = useState<boolean | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState<UpdatingState>({});
   const [log, setLog] = useState<{ id: string; text: string } | null>(null);
+  const refreshGen = useRef(0);
+  const refreshAbort = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const gen = ++refreshGen.current;
     setLoading(true);
     setError(null);
     try {
       const { states: s, helperOnline: online } = await loadModuleStates(signal);
+      // Drop stale responses from an earlier refresh or an aborted unmount.
+      if (signal?.aborted || gen !== refreshGen.current) return;
       setStates(s);
       setHelperOnline(online);
     } catch (e) {
-      setError((e as Error)?.message ?? 'failed to load modules');
+      if (signal?.aborted || gen !== refreshGen.current || isAbortError(e)) return;
+      setError(errorMessage(e, 'failed to load modules'));
     } finally {
-      setLoading(false);
+      if (gen === refreshGen.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
+  const startRefresh = useCallback(() => {
+    refreshAbort.current?.abort();
     const ac = new AbortController();
-    refresh(ac.signal);
-    return () => ac.abort();
+    refreshAbort.current = ac;
+    void refresh(ac.signal);
   }, [refresh]);
+
+  useEffect(() => {
+    startRefresh();
+    return () => refreshAbort.current?.abort();
+  }, [startRefresh]);
 
   async function onUpdate(id: string) {
     setUpdating((u) => ({ ...u, [id]: 'running' }));
     setLog(null);
-    const r = await updateModule(id);
-    setUpdating((u) => ({ ...u, [id]: r.ok ? 'done' : 'error' }));
-    setLog({ id, text: r.error ? `${r.error}\n${r.output}`.trim() : r.output || '(no output)' });
-    if (r.ok) await refresh();
+    try {
+      const r = await updateModule(id);
+      setUpdating((u) => ({ ...u, [id]: r.ok ? 'done' : 'error' }));
+      setLog({ id, text: r.error ? `${r.error}\n${r.output}`.trim() : r.output || '(no output)' });
+      if (r.ok) startRefresh();
+    } catch (e) {
+      // updateModule now returns errors, but keep the button from sticking on running.
+      setUpdating((u) => ({ ...u, [id]: 'error' }));
+      setLog({ id, text: errorMessage(e, 'update failed') });
+    }
   }
 
   const outdatedCount = states.filter((s) => s.outdated).length;
@@ -62,7 +82,7 @@ export function AgentModules() {
         </div>
         <button
           type="button"
-          onClick={() => refresh()}
+          onClick={() => startRefresh()}
           className="rounded border border-slate-300 px-3 py-1.5 text-sm text-ink hover:bg-slate-100"
         >
           {loading ? 'Checking…' : 'Refresh'}
@@ -73,12 +93,19 @@ export function AgentModules() {
       <div
         className={clsx(
           'mt-4 rounded border px-3 py-2 text-sm',
-          helperOnline
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            : 'border-amber-200 bg-amber-50 text-amber-800',
+          helperOnline == null
+            ? 'border-slate-200 bg-slate-50 text-slate-700'
+            : helperOnline
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800',
         )}
       >
-        {helperOnline ? (
+        {helperOnline == null ? (
+          <span>
+            <span className="font-medium">Checking local helper…</span> Waiting for the
+            first health check before reporting online or offline.
+          </span>
+        ) : helperOnline ? (
           <span>
             <span className="font-medium">Local helper connected.</span> Installed
             versions are live and updates run on this machine.
@@ -103,7 +130,7 @@ export function AgentModules() {
       </div>
 
       {error && (
-        <div className="mt-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div role="alert" className="mt-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
         </div>
       )}
@@ -123,6 +150,7 @@ export function AgentModules() {
           <tbody>
             {states.map((m) => {
               const u = updating[m.id] ?? 'idle';
+              const docsHref = moduleDocsHref(m.docsUrl);
               return (
                 <tr key={m.id} className="border-t border-slate-100 align-top">
                   <td className="px-3 py-2">
@@ -146,20 +174,26 @@ export function AgentModules() {
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex items-center justify-end gap-2">
-                      <a
-                        href={m.docsUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded border border-slate-300 px-2 py-0.5 text-xs text-ink hover:bg-slate-100"
-                      >
-                        Docs
-                      </a>
+                      {docsHref ? (
+                        <a
+                          href={docsHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded border border-slate-300 px-2 py-0.5 text-xs text-ink hover:bg-slate-100"
+                        >
+                          Docs
+                        </a>
+                      ) : (
+                        <span className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-400">
+                          Docs
+                        </span>
+                      )}
                       <button
                         type="button"
-                        disabled={!helperOnline || u === 'running' || !m.outdated}
+                        disabled={helperOnline !== true || u === 'running' || !m.outdated}
                         onClick={() => onUpdate(m.id)}
                         title={
-                          !helperOnline
+                          helperOnline !== true
                             ? 'Start the local helper to update'
                             : !m.outdated
                               ? 'Up to date'
@@ -167,7 +201,7 @@ export function AgentModules() {
                         }
                         className={clsx(
                           'rounded px-2 py-0.5 text-xs',
-                          m.outdated && helperOnline
+                          m.outdated && helperOnline === true
                             ? 'border border-sky-500 bg-sky-500 text-white hover:bg-sky-600'
                             : 'border border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed',
                         )}

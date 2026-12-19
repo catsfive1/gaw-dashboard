@@ -8,8 +8,9 @@ HTTPS page to call http://127.0.0.1 (localhost is exempt from mixed-content bloc
 
 Security posture (single-user workstation):
   - Binds 127.0.0.1 ONLY (never 0.0.0.0).
-  - CORS reflects ONLY localhost dev origins + *.pages.dev (the dashboard's home).
-    A drive-by web page on any other origin fails the preflight and is blocked.
+  - CORS reflects ONLY localhost dev origins plus exact dashboard origins listed in
+    GAW_DASHBOARD_ORIGINS or tools/allowed-origins.txt. Arbitrary *.pages.dev
+    origins are denied so a random Pages site cannot read the helper token.
   - A per-run token (saved to ~/.agent-modules-helper/token) gates /modules and
     /update. /health echoes it so the dashboard auto-adopts it — zero copy-paste.
   - /update runs ONLY the exact `updateCmd` string from the manifest for a known
@@ -29,15 +30,19 @@ Endpoints:
 """
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 HOST = "127.0.0.1"
 PORT = 8791
@@ -52,6 +57,8 @@ TOKEN_FILE = TOKEN_DIR / "token"
 HTTP_TIMEOUT = 8
 PROBE_TIMEOUT = 30
 UPDATE_TIMEOUT = 600
+MAX_BODY_BYTES = 64 * 1024
+UPDATE_LOCK = threading.Lock()
 
 
 def load_manifest() -> list[dict]:
@@ -61,16 +68,43 @@ def load_manifest() -> list[dict]:
 
 def get_token() -> str:
     TOKEN_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(TOKEN_DIR, 0o700)
+    except OSError:
+        pass
     if TOKEN_FILE.exists():
         t = TOKEN_FILE.read_text(encoding="utf-8").strip()
         if t:
             return t
     t = secrets.token_urlsafe(24)
     TOKEN_FILE.write_text(t, encoding="utf-8")
+    try:
+        os.chmod(TOKEN_FILE, 0o600)
+    except OSError:
+        pass
     return t
 
 
 TOKEN = get_token()
+
+
+ALLOWED_ORIGINS_FILE = Path(__file__).resolve().parent / "allowed-origins.txt"
+
+
+def configured_dashboard_origins() -> set[str]:
+    """Exact dashboard origins from env and the optional allowlist file."""
+    origins: set[str] = set()
+    raw = os.environ.get("GAW_DASHBOARD_ORIGINS", "")
+    for part in raw.split(","):
+        origin = part.strip().rstrip("/")
+        if origin:
+            origins.add(origin)
+    if ALLOWED_ORIGINS_FILE.exists():
+        for line in ALLOWED_ORIGINS_FILE.read_text(encoding="utf-8").splitlines():
+            origin = line.strip()
+            if origin and not origin.startswith("#"):
+                origins.add(origin.rstrip("/"))
+    return origins
 
 
 def origin_allowed(origin: str | None) -> str | None:
@@ -79,7 +113,7 @@ def origin_allowed(origin: str | None) -> str | None:
         return None
     if re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?$", origin):
         return origin
-    if re.match(r"^https://([a-z0-9-]+\.)*pages\.dev$", origin):
+    if origin.rstrip("/") in configured_dashboard_origins():
         return origin
     return None
 
@@ -149,7 +183,9 @@ def is_newer(installed: str | None, latest: str | None) -> bool:
     if not installed or not latest:
         return False
     def norm(v: str) -> list[int]:
-        return [int(x) if x.isdigit() else 0 for x in re.split(r"[.+-]", v.lstrip("v"))]
+        # Strip a single leading "v" (v1.2.3), matching the dashboard client.
+        stripped = v[1:] if v.startswith("v") else v
+        return [int(x) if x.isdigit() else 0 for x in re.split(r"[.+-]", stripped)]
     a, b = norm(installed), norm(latest)
     for i in range(max(len(a), len(b))):
         x = a[i] if i < len(a) else 0
@@ -182,8 +218,10 @@ def do_update(module_id: str) -> dict:
                 "error": "unknown_module"}
     cmd = mod["updateCmd"]
     # Trusted, allowlisted string from our own manifest (never request input).
-    code, out = _run_shell(cmd, UPDATE_TIMEOUT)
-    inst_after = installed_version(mod)
+    # Serialize updates so two clicks cannot run overlapping installs.
+    with UPDATE_LOCK:
+        code, out = _run_shell(cmd, UPDATE_TIMEOUT)
+        inst_after = installed_version(mod)
     return {
         "ok": code == 0,
         "id": module_id,
@@ -210,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
     def _cors(self) -> str | None:
         return origin_allowed(self.headers.get("Origin"))
 
-    def _send(self, code: int, payload: dict) -> None:
+    def _send(self, code: int, payload: dict | list) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -225,16 +263,33 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _authed(self) -> bool:
-        return self.headers.get("x-am-token") == TOKEN
+        got = self.headers.get("x-am-token") or ""
+        try:
+            return hmac.compare_digest(got, TOKEN)
+        except (TypeError, ValueError):
+            return False
+
+    def _route(self) -> str:
+        return urlparse(self.path).path
 
     def do_OPTIONS(self) -> None:  # noqa: N802
-        self._send(204, {})
+        # 204 must not carry a body; some clients treat a payload as a protocol error.
+        self.send_response(204)
+        allow = self._cors()
+        if allow:
+            self.send_header("Access-Control-Allow-Origin", allow)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "x-am-token, content-type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/health":
+        path = self._route()
+        if path == "/health":
             self._send(200, {"ok": True, "name": NAME, "version": VERSION, "token": TOKEN})
             return
-        if self.path == "/modules":
+        if path == "/modules":
             if not self._authed():
                 self._send(401, {"error": "bad_token"})
                 return
@@ -243,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not_found"})
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path != "/update":
+        if self._route() != "/update":
             self._send(404, {"error": "not_found"})
             return
         if not self._authed():
@@ -251,15 +306,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
-        except (ValueError, json.JSONDecodeError):
+        except ValueError:
+            self._send(400, {"error": "bad_body"})
+            return
+        if n < 0 or n > MAX_BODY_BYTES:
+            self._send(400, {"error": "bad_body"})
+            return
+        try:
+            raw = self.rfile.read(n).decode("utf-8") if n else "{}"
+            body = json.loads(raw)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+            self._send(400, {"error": "bad_body"})
+            return
+        if not isinstance(body, dict):
             self._send(400, {"error": "bad_body"})
             return
         module_id = body.get("id")
-        if not module_id:
+        if not isinstance(module_id, str) or not module_id.strip():
             self._send(400, {"error": "missing_id"})
             return
-        self._send(200, do_update(module_id))
+        self._send(200, do_update(module_id.strip()))
 
     def log_message(self, fmt: str, *args) -> None:  # quieter console
         sys.stderr.write(f"[{self.address_string()}] {fmt % args}\n")
@@ -273,7 +339,7 @@ def main() -> int:
     print(f"{NAME} v{VERSION}  ->  http://{HOST}:{PORT}")
     print(f"  manifest: {MANIFEST_PATH}  ({n} modules)")
     print(f"  token:    {TOKEN_FILE}")
-    print("  CORS:     localhost + *.pages.dev only")
+    print("  CORS:     localhost + exact GAW_DASHBOARD_ORIGINS / tools/allowed-origins.txt")
     print("  Ctrl+C to stop.")
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     try:

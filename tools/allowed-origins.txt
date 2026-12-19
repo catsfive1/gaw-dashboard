@@ -1,0 +1,4 @@
+# Exact dashboard origins allowed to call the local Agent Modules helper.
+# One origin per line. Do not use wildcards. Localhost is always allowed.
+# Example:
+# https://gaw-dashboard.pages.dev
