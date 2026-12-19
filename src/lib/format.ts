@@ -24,12 +24,15 @@ export function timeAgoAny(ts: number | null | undefined): string {
 }
 
 export function truncate(s: string | null | undefined, n: number): string {
-  if (!s) return '';
+  if (typeof s !== 'string' || !s) return '';
+  if (!Number.isFinite(n) || n <= 0) return '';
   if (s.length <= n) return s;
+  if (n === 1) return '…';
   return s.slice(0, n - 1) + '…';
 }
 
 export function formatCents(c: number | null | undefined): string {
-  const n = Number(c) || 0;
-  return `$${(n / 100).toFixed(2)}`;
+  const n = typeof c === 'number' && Number.isFinite(c) ? c : Number(c);
+  const cents = Number.isFinite(n) ? n : 0;
+  return `$${(cents / 100).toFixed(2)}`;
 }

@@ -1,4 +1,5 @@
 import { clearTokens, getLeadToken, getModToken } from './auth';
+import { isRecord } from './safe';
 
 export interface ApiEnvelope<T> {
   ok: boolean;
@@ -10,6 +11,7 @@ export interface ApiFetchOpts {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   lead?: boolean;
+  signal?: AbortSignal;
 }
 
 export class ApiError extends Error {
@@ -22,9 +24,40 @@ export class ApiError extends Error {
 }
 
 function baseUrl(): string {
-  const u = import.meta.env.VITE_WORKER_URL;
+  const raw = import.meta.env.VITE_WORKER_URL;
+  const u = typeof raw === 'string' ? raw.trim() : '';
   if (!u) throw new ApiError('VITE_WORKER_URL not configured', 0);
+  let parsed: URL;
+  try {
+    parsed = new URL(u);
+  } catch {
+    throw new ApiError('VITE_WORKER_URL is not a valid URL', 0);
+  }
+  // Block javascript:/data: and other non-HTTP bases from becoming fetch targets.
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ApiError('VITE_WORKER_URL must be http(s)', 0);
+  }
   return u.replace(/\/$/, '');
+}
+
+/** Reject absolute URLs, protocol-relative paths, and traversal in API paths. */
+export function sanitizeApiPath(path: string): string {
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new ApiError('invalid_path', 0);
+  }
+  if (!path.startsWith('/') || path.startsWith('//')) {
+    throw new ApiError('invalid_path', 0);
+  }
+  if (path.includes('://') || path.includes('\\') || path.includes('..')) {
+    throw new ApiError('invalid_path', 0);
+  }
+  return path;
+}
+
+function redirectToLogin(): void {
+  if (typeof window === 'undefined') return;
+  if (window.location.pathname === '/login') return;
+  window.location.href = '/login';
 }
 
 export async function apiFetch<T>(path: string, opts: ApiFetchOpts = {}): Promise<T> {
@@ -33,25 +66,42 @@ export async function apiFetch<T>(path: string, opts: ApiFetchOpts = {}): Promis
   if (!token) throw new ApiError('no_token', 401);
   headers[opts.lead ? 'x-lead-token' : 'x-mod-token'] = token;
 
-  const res = await fetch(baseUrl() + path, {
+  const safePath = sanitizeApiPath(path);
+  const res = await fetch(baseUrl() + safePath, {
     method: opts.method ?? 'GET',
     headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
   });
 
   if (res.status === 401) {
     clearTokens();
-    if (typeof window !== 'undefined') window.location.href = '/login';
+    redirectToLogin();
     throw new ApiError('unauthorized', 401);
   }
 
-  let json: ApiEnvelope<T>;
+  let parsed: unknown;
   try {
-    json = (await res.json()) as ApiEnvelope<T>;
+    parsed = await res.json();
   } catch {
     throw new ApiError(`bad_response (${res.status})`, res.status);
   }
 
-  if (!json.ok) throw new ApiError(json.error ?? 'api_error', res.status);
-  return json.data as T;
+  // A JSON `null`, array, or primitive is not the {ok,data,error} envelope.
+  if (!isRecord(parsed)) {
+    throw new ApiError(`bad_response (${res.status})`, res.status);
+  }
+
+  const json = parsed as unknown as ApiEnvelope<T>;
+  if (!json.ok) {
+    const message = typeof json.error === 'string' && json.error ? json.error : 'api_error';
+    throw new ApiError(message, res.status);
+  }
+
+  // ok:true with a missing payload used to return undefined and crash callers.
+  if (!('data' in parsed) || parsed.data === undefined) {
+    throw new ApiError('missing_data', res.status);
+  }
+
+  return parsed.data as T;
 }

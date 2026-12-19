@@ -26,6 +26,16 @@ npm run build
 
 Output is `dist/`. Deploy target is Cloudflare Pages; `public/_redirects` provides SPA routing. `public/PRIVACY.md` ships with the build.
 
+## Test
+
+The suite is offline and deterministic (Vitest + Python unittest). Fetch is mocked; helper HTTP tests bind loopback only.
+
+```
+npm test
+npm run typecheck
+npm run build
+```
+
 ## Auth
 
 Two tokens, stored in `localStorage`:

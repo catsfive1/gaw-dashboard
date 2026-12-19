@@ -1,36 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../lib/api';
 import { timeAgoAny } from '../lib/format';
-
-interface CrawlStateRow {
-  community: string;
-  last_cursor_ts: number | null;
-  last_run_at: number | null;
-}
-
-interface FeaturesByStatus {
-  [status: string]: number;
-}
-
-interface SummaryResponse {
-  health: { bindings: { D1: boolean; KV: boolean; R2: boolean; AI: boolean } };
-  actions_24h: number;
-  actions_sparkline: Array<{ d: string; n: number }>;
-  firehose: {
-    posts_24h: number;
-    comments_24h: number;
-    crawl_state: CrawlStateRow[];
-  };
-  modmail: {
-    open_threads: number;
-    pending_enrichment: number;
-  };
-  bot: {
-    by_status: FeaturesByStatus;
-    open_polls: number;
-  };
-  deathrow_armed: number;
-}
+import { normalizeSummary, type CrawlStateRow, type SummaryResponse } from '../lib/normalize';
+import { errorMessage } from '../lib/safe';
 
 function StatCard({
   label,
@@ -56,6 +28,7 @@ function HealthDot({ ok }: { ok: boolean }) {
       className={
         'inline-block h-2 w-2 rounded-full ' + (ok ? 'bg-emerald-500' : 'bg-red-500')
       }
+      role="img"
       aria-label={ok ? 'ok' : 'down'}
     />
   );
@@ -75,7 +48,8 @@ function latestCrawlTs(rows: CrawlStateRow[]): number | null {
 export function Home() {
   const q = useQuery<SummaryResponse>({
     queryKey: ['dashboard', 'summary'],
-    queryFn: () => apiFetch<SummaryResponse>('/dashboard/summary'),
+    queryFn: async ({ signal }) =>
+      normalizeSummary(await apiFetch<unknown>('/dashboard/summary', { signal })),
     refetchInterval: 60_000,
   });
 
@@ -93,7 +67,7 @@ export function Home() {
       <section>
         <h1 className="text-xl font-semibold text-ink">Overview</h1>
         <div className="mt-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          Failed to load dashboard summary: {(q.error as Error)?.message ?? 'unknown error'}
+          Failed to load dashboard summary: {errorMessage(q.error)}
           <button
             type="button"
             onClick={() => q.refetch()}
@@ -109,14 +83,14 @@ export function Home() {
   const data = q.data;
   if (!data) return null;
 
-  const byStatus = data.bot.by_status || {};
-  const features_total = Object.values(byStatus).reduce((a, b) => a + (Number(b) || 0), 0);
-  const commander_review = Number(byStatus['commander_review']) || 0;
-  const polling = Number(byStatus['polling']) || 0;
+  const byStatus = data.bot.by_status;
+  const features_total = Object.values(byStatus).reduce((a, b) => a + b, 0);
+  const commander_review = byStatus['commander_review'] ?? 0;
+  const polling = byStatus['polling'] ?? 0;
 
-  const lastCrawl = latestCrawlTs(data.firehose.crawl_state || []);
+  const lastCrawl = latestCrawlTs(data.firehose.crawl_state);
 
-  const bindings = data.health?.bindings ?? { D1: false, KV: false, R2: false, AI: false };
+  const bindings = data.health.bindings;
 
   return (
     <section>
@@ -251,7 +225,7 @@ export function StatusPill({ status }: { status: string }) {
 }
 
 function statusStyle(status: string): { dot: string; label: string; bg: string; fg: string } {
-  const s = (status || '').toLowerCase();
+  const s = (typeof status === 'string' ? status : '').toLowerCase();
   switch (s) {
     case 'approved':
     case 'finalized':
